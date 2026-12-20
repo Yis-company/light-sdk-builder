@@ -8,7 +8,7 @@ Run `bun run changeset` for consumer-visible package changes. Commit the selecte
 
 The **Version packages** workflow runs on GitHub-hosted Ubuntu after a push to `main`, or through manual dispatch. Changesets creates/updates a draft version PR when changesets are pending. Its scoped token can write contents and PRs; the workflow explicitly dispatches Check for token-generated commits. Review and merge that PR only after its Node 22/24/26 matrix passes. The version workflow cannot publish npm packages.
 
-Core is a peer and local development dependency of the TanStack package. Published manifests use ordinary semver ranges, never `workspace:`. All enabled releases remain below 1.0 and use a `-beta.N` version.
+Core is a peer and local development dependency of the TanStack package. Auth uses core only as a development dependency for integration tests. Published manifests use ordinary semver ranges, never `workspace:`. All enabled releases remain below 1.0 and use a `-beta.N` version.
 
 ## Verification and exact artifacts
 

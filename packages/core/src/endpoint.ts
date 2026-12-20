@@ -1,3 +1,4 @@
+import { discardResponse } from './response.js'
 import type { StandardSchemaV1 } from '@standard-schema/spec'
 import { createOperation, validateSchema, type CallOptions } from './operation.js'
 
@@ -177,12 +178,67 @@ type EndpointConfig<P extends string, S, R> = {
   input?: S
   responses: R
 }
-/** Define the wire contract once; SDK authors choose their own public object/module structure. */
+const decoderNames = ['text', 'arrayBuffer', 'blob', 'stream'] as const
+type Decoder = (typeof decoderNames)[number] | ((response: Response) => unknown)
+
+async function decodeResponse(
+  response: Response,
+  decoder: Decoder | undefined,
+  signal?: AbortSignal,
+) {
+  if (typeof decoder === 'function') return decoder(response)
+  if (decoder === 'stream') return response.body
+  if (decoder) return response[decoder]()
+  try {
+    return await response.json()
+  } catch (cause) {
+    signal?.throwIfAborted()
+    if (cause instanceof SyntaxError)
+      throw new ResponseDecodeError('Expected a JSON response', { cause })
+    throw cause
+  }
+}
+
+type Wire<S extends InputSchema | undefined, R> = {
+  accept?: string
+  serialize?: (body: Output<S>['body'], headers: Headers) => BodyInit
+  decode?: { [K in keyof R]?: Decoder }
+}
+type Bound<S, R extends Responses> = {
+  call: (input: Input<S>, options?: CallOptions) => Promise<EndpointResult<R>>
+}
 export function endpoint<
   const P extends string,
   S extends InputSchema | undefined = undefined,
   const R extends Responses = Responses,
->(config: EndpointConfig<P, S, R> & CheckPath<P, S>) {
+>(
+  config: EndpointConfig<P, S, R> & CheckPath<P, S> & { wire: Wire<S, R> },
+): {
+  bind(client: Client): Bound<S, R>
+}
+export function endpoint<
+  const P extends string,
+  S extends InputSchema | undefined = undefined,
+  const R extends Responses = Responses,
+>(
+  config: EndpointConfig<P, S, R> & CheckPath<P, S> & { wire?: never },
+): {
+  bind(client: Client): Bound<S, R> & {
+    key(input: Input<S>): CacheKey
+    prepare(
+      input: Input<S>,
+      options?: CallOptions,
+    ): Promise<{ key: CacheKey } & Callable<EndpointResult<R>>>
+  }
+}
+export function endpoint<
+  const P extends string,
+  S extends InputSchema | undefined = undefined,
+  const R extends Responses = Responses,
+>(config: EndpointConfig<P, S, R> & CheckPath<P, S> & { wire?: Wire<S, R> }) {
+  const { accept, serialize, decode } = config.wire ?? {}
+  const callOnly = !!config.wire
+  const decoders: Partial<Record<number, Decoder>> = { ...decode }
   const { name, method, path: template, input: inputSchema } = config
   const responses = Object.freeze({ ...config.responses })
   if (!name || !template.startsWith('/') || template.startsWith('//') || /[?#]/.test(template)) {
@@ -196,6 +252,11 @@ export function endpoint<
     )
   ) {
     throw new RequestError('responses must declare HTTP status codes')
+  }
+  for (const [status, decoder] of Object.entries(decoders)) {
+    if (!Object.hasOwn(responses, status)) throw new RequestError('Undeclared decoder status')
+    if (decoder !== undefined && typeof decoder !== 'function' && !decoderNames.includes(decoder))
+      throw new RequestError('Invalid decoder')
   }
   return {
     bind(client: Client) {
@@ -220,30 +281,47 @@ export function endpoint<
           .join('/')
         const query = serializeQuery(request.query)
         const url = client.baseUrl + path + (query ? `?${query}` : '')
-        const body =
-          request.body === undefined ? undefined : JSON.stringify(captureInput(request.body))
-        if ((method === 'GET' || method === 'HEAD') && body !== undefined)
-          throw new RequestError(`${method} requests cannot have a body`)
         const headers = new Headers(client.headers.map((entry) => [entry[0], entry[1]]))
-        if (!headers.has('Accept')) headers.set('Accept', 'application/json')
-        if (body !== undefined && !headers.has('Content-Type'))
-          headers.set('Content-Type', 'application/json')
+        if (accept !== undefined) headers.set('Accept', accept)
+        else if (!headers.has('Accept')) headers.set('Accept', 'application/json')
+        let body: BodyInit | undefined
+        if (request.body !== undefined) {
+          if (method === 'GET' || method === 'HEAD')
+            throw new RequestError(`${method} requests cannot have a body`)
+          if (serialize) {
+            // Validation above produced the schema's output, including any body transform.
+            body = serialize(request.body as Output<S>['body'], headers)
+            // Body constructors differ across windows.
+            if (Object.prototype.toString.call(body) === '[object FormData]')
+              headers.delete('Content-Type')
+          } else {
+            body = JSON.stringify(captureInput(request.body))
+            if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
+          }
+        }
         return {
           url,
           body,
           headers,
-          key: key(client.namespace, name, ...client.keyContext, 'prepared', {
-            method: method,
-            url,
-            body: body ?? null,
-          }),
+          key: callOnly
+            ? undefined
+            : key(client.namespace, name, ...client.keyContext, 'prepared', {
+                method: method,
+                url,
+                body: body ?? null,
+              }),
         }
       }
       const operation = createOperation({
         resolve,
         execute: async (request, options): Promise<EndpointResult<R>> => {
-          const init: RequestInit = { method: method, headers: new Headers(request.headers) }
+          const init: RequestInit & { duplex?: 'half' } = {
+            method: method,
+            headers: new Headers(request.headers),
+          }
           if (request.body !== undefined) init.body = request.body
+          if (Object.prototype.toString.call(request.body) === '[object ReadableStream]')
+            init.duplex = 'half'
           if (options.signal !== undefined) init.signal = options.signal
           const fetch = client.fetch
           const response = await fetch(request.url, init)
@@ -258,24 +336,23 @@ export function endpoint<
             }
             throw new UnexpectedStatusError(response.status, body)
           }
-          let payload: unknown
-          if (response.status !== 204 && response.status !== 205 && method !== 'HEAD') {
-            try {
-              payload = await response.json()
-            } catch (cause) {
-              options.signal?.throwIfAborted()
-              if (cause instanceof SyntaxError) {
-                throw new ResponseDecodeError('Expected a JSON response', { cause })
-              }
-              throw cause
-            }
+          let data
+          try {
+            const empty = response.status === 204 || response.status === 205 || method === 'HEAD'
+            const payload = empty
+              ? undefined
+              : await decodeResponse(response, decoders[response.status], options.signal)
+            data = await validateSchema(schema, payload, 'response')
+            options.signal?.throwIfAborted()
+          } catch (cause) {
+            discardResponse(response)
+            throw cause
           }
-          const data = await validateSchema(schema, payload, 'response')
-          options.signal?.throwIfAborted()
           // The selected schema and status are the same pair represented by EndpointResult<R>.
           return { status: response.status, ok: response.ok, data } as EndpointResult<R>
         },
       })
+      if (callOnly) return { call: operation.call }
       return {
         key: (input: Input<S>) =>
           key(client.namespace, name, ...client.keyContext, 'input', {

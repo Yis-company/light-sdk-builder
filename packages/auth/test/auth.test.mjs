@@ -435,3 +435,66 @@ test('parallel calls after a pull-only source logs in use the new session', asyn
   assert.deepEqual(seen.slice(1), Array(100).fill('alice'))
   bridge.dispose()
 })
+
+test('discard a stream when session ownership changes before headers arrive', async () => {
+  const f = fixture()
+  let cancelled = false
+  const bridge = createAuthBridge(f.source, {
+    fetch: async () => {
+      f.set({ sessionKey: 'bob', revision: 2 })
+      return new Response(
+        new ReadableStream({
+          cancel() {
+            cancelled = true
+          },
+        }),
+      )
+    },
+  })
+  await assert.rejects(bridge.fetch('https://fixture.invalid'), AuthSessionChangedError)
+  assert.ok(cancelled)
+  bridge.dispose()
+})
+
+test('each auth dispatch has its own retry budget and fixed credentials', async (t) => {
+  const { withRetry } = await import('light-sdk-builder')
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const f = fixture({
+    recover: () => {
+      f.set({ ...f.get(), revision: 2, headers: { Authorization: 'Bearer new' } })
+      return true
+    },
+  })
+  const headers = []
+  const bridge = createAuthBridge(f.source, {
+    fetch: withRetry(async (input, init) => {
+      headers.push(new Request(input, init).headers.get('authorization'))
+      return new Response('result', { status: headers.length === 3 ? 401 : 503 })
+    }),
+  })
+  const result = bridge.fetch('https://fixture.invalid')
+  for (let i = 0; i < 4; i++) {
+    await new Promise((resolve) => setImmediate(resolve))
+    t.mock.timers.tick(500)
+  }
+  assert.equal(await (await result).text(), 'result')
+  assert.deepEqual(headers, [...Array(3).fill('Bearer old'), ...Array(3).fill('Bearer new')])
+  bridge.dispose()
+})
+
+test('Fetch generates the multipart boundary even when auth supplies a JSON content type', async () => {
+  const f = fixture()
+  f.set({ ...f.get(), headers: { 'Content-Type': 'application/json' } })
+  const bridge = createAuthBridge(f.source, {
+    fetch: async (url, init) => {
+      const request = new Request(url, init)
+      assert.match(request.headers.get('content-type'), /^multipart\/form-data; boundary=/)
+      assert.equal((await request.formData()).get('file'), 'contents')
+      return new Response(null)
+    },
+  })
+  const body = new FormData()
+  body.append('file', 'contents')
+  await bridge.fetch('https://fixture.invalid', { method: 'POST', body })
+  bridge.dispose()
+})

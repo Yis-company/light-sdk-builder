@@ -30,6 +30,9 @@
     "packages/auth": {
       "name": "light-sdk-builder-auth",
       "version": "0.1.0-beta.6",
+      "devDependencies": {
+        "light-sdk-builder": "^0.1.0-beta.6",
+      },
     },
     "packages/core": {
       "name": "light-sdk-builder",
