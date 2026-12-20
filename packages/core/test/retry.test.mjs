@@ -120,9 +120,10 @@ test('wrapping a Request preserves Fetch referrer settings on every attempt', as
   const original = new Request(url, { referrer: '', referrerPolicy: 'no-referrer' })
   let calls = 0
   const result = withRetry(async (input, init) => {
-    const request = new Request(input, init)
-    assert.equal(request.referrer, '')
-    assert.equal(request.referrerPolicy, 'no-referrer')
+    // Inspect the dispatched Request directly. Reconstructing it resets these fields on Node 24.
+    assert.equal(init, undefined)
+    assert.equal(input.referrer, '')
+    assert.equal(input.referrerPolicy, 'no-referrer')
     return new Response(null, { status: ++calls === 1 ? 502 : 200 })
   })(original)
   await flush()

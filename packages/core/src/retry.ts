@@ -51,8 +51,12 @@ export function withRetry(
     )
       return send(input, init)
 
-    // Adding init fields to a Request can reset its referrer policy.
-    const target = request ? new Request(request, init) : String(input)
+    // Node 24 resets referrer settings even when new Request receives no overrides.
+    const target = request
+      ? init === undefined
+        ? request.clone()
+        : new Request(request, init)
+      : String(input)
     const options = request ? undefined : { ...init, method, headers: new Headers(init?.headers) }
     for (let attempt = 1; ; attempt++) {
       signal?.throwIfAborted()
