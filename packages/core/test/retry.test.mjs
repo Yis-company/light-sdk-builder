@@ -93,3 +93,40 @@ test('abort interrupts backoff', async () => {
   await assert.rejects(result, { name: 'AbortError' })
   assert.equal(calls, 1)
 })
+
+test('retries keep the original destination and headers when caller inputs change', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const target = new URL('https://one.invalid')
+  const headers = new Headers({ 'x-tenant': 'one' })
+  const seen = []
+  const result = withRetry(async (input, init) => {
+    const request = new Request(input, init)
+    seen.push([request.url, request.headers.get('x-tenant')])
+    return new Response(null, { status: seen.length === 1 ? 503 : 200 })
+  })(target, { headers })
+  await flush()
+  target.hostname = 'two.invalid'
+  headers.set('x-tenant', 'two')
+  t.mock.timers.tick(250)
+  await result
+  assert.deepEqual(seen, [
+    ['https://one.invalid/', 'one'],
+    ['https://one.invalid/', 'one'],
+  ])
+})
+
+test('wrapping a Request preserves Fetch referrer settings on every attempt', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const original = new Request(url, { referrer: '', referrerPolicy: 'no-referrer' })
+  let calls = 0
+  const result = withRetry(async (input, init) => {
+    const request = new Request(input, init)
+    assert.equal(request.referrer, '')
+    assert.equal(request.referrerPolicy, 'no-referrer')
+    return new Response(null, { status: ++calls === 1 ? 502 : 200 })
+  })(original)
+  await flush()
+  t.mock.timers.tick(250)
+  await result
+  assert.equal(calls, 2)
+})

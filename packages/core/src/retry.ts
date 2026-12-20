@@ -49,12 +49,14 @@ export function withRetry(
     )
       return send(input, init)
 
-    const options = { ...init, method, headers: new Headers(init?.headers ?? request?.headers) }
+    // Adding init fields to a Request can reset its referrer policy.
+    const target = request ? new Request(request, init) : String(input)
+    const options = request ? undefined : { ...init, method, headers: new Headers(init?.headers) }
     for (let attempt = 1; ; attempt++) {
       signal?.throwIfAborted()
       let response: Response | undefined
       try {
-        response = await send(input, options)
+        response = await send(target, options)
       } catch (error) {
         signal?.throwIfAborted()
         if (
