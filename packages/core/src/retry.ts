@@ -1,3 +1,4 @@
+import { discardResponse } from './response.js'
 export type RetryOptions = {
   maxAttempts?: number
   retryOnNetworkError?: (error: unknown) => boolean
@@ -36,7 +37,8 @@ export function withRetry(
   if (!Number.isSafeInteger(maxAttempts) || maxAttempts < 1)
     throw new RangeError('maxAttempts must be a positive safe integer')
   return async (input, init) => {
-    const request = input instanceof Request ? input : undefined
+    // Requests from another window have a different Request prototype.
+    const request = typeof input === 'object' && 'method' in input ? input : undefined
     const signal = init?.signal === undefined ? request?.signal : init.signal
     signal?.throwIfAborted()
     const method = (init?.method ?? request?.method ?? 'GET').toUpperCase()
@@ -72,7 +74,7 @@ export function withRetry(
       let minimum = 0
       if (response) {
         if (signal?.aborted) {
-          void response.body?.cancel().catch(() => {})
+          discardResponse(response)
           signal.throwIfAborted()
         }
         if (
@@ -84,7 +86,7 @@ export function withRetry(
           return response
         minimum = retryAfter(response)
         if (minimum > limit) return response
-        void response.body?.cancel().catch(() => {})
+        discardResponse(response)
       }
       const backoff = Math.min(limit, 250 * 2 ** (attempt - 1))
       await wait(Math.max(minimum, backoff * (0.5 + Math.random() / 2)), signal)

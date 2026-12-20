@@ -36,8 +36,6 @@ Exports include `createSdkBuilder`, `createSdk`, `defineSdkPlugin`, `createProce
 - [Optional TanStack Query package](https://github.com/Yis-company/light-sdk-builder/blob/main/docs/tanstack-query.md)
 - [Repository and development](https://github.com/Yis-company/light-sdk-builder)
 
-Apache-2.0. See LICENSE and NOTICE.
-
 ## XML, files and streams
 
 JSON remains the default. Add `wire` to choose formats. The bound endpoint exposes only `.call()` because a stream cannot be safely cached or replayed.
@@ -78,3 +76,5 @@ const client = createClient({ baseUrl, fetch: withRetry(fetch, { maxAttempts: 3 
 Only bodyless GET and HEAD retry on 429, 502, 503 or 504. Three attempts total is the default. Set `retryOnNetworkError` to a predicate to opt into specific Fetch rejections. Aborts, decoding and schema failures do not retry. Each delay uses 50–100% of an exponential window starting at 250 ms and capped at 30 seconds. Retry-After seconds or dates set a minimum. A longer wait returns the response immediately. Pass a signal to cancel requests and waits.
 
 With authentication, supply `withRetry(fetch)` to `createAuthBridge` and use the bridge's Fetch in the client. Abort on session changes, including while waiting or reading a stream. One auth replay can double the default budget to six attempts.
+
+Apache-2.0. See LICENSE and NOTICE.

@@ -47,6 +47,18 @@ window.sdkSmoke = (async () => {
       createClient({ baseUrl: 'https://fixture.invalid/api', fetch: withRetry(globalThis.fetch) }),
     )
     .call()
+  const frame = document.createElement('iframe')
+  document.documentElement.append(frame)
+  const foreign = new frame.contentWindow.Request('https://api.invalid/users/1', {
+    headers: { 'X-Tenant': 'one' },
+  })
+  const attempts = []
+  await withRetry(async (input, init) => {
+    const request = new Request(input, init)
+    attempts.push([request.url, request.headers.get('X-Tenant')])
+    return new Response(null, { status: attempts.length === 1 ? 503 : 200 })
+  })(foreign)
+  frame.remove()
   const upload = endpoint({
     name: 'multipart',
     method: 'POST',
@@ -69,6 +81,7 @@ window.sdkSmoke = (async () => {
   const xml = (await upload.call({ body })).data
   const localeKey = (await read.prepare({ params: { id: 'a/b' }, query: { ch: 1, h: 2 } })).key
   return {
+    attempts,
     xml,
     value,
     requests,

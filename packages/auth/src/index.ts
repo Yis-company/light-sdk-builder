@@ -1,3 +1,8 @@
+// A cloned body can wait for its other reader. Cleanup must not delay replay or mask errors.
+function discardResponse(response: Response) {
+  void response.body?.cancel().catch(() => {})
+}
+
 /** Authentication belongs to the application. These values describe one request's auth context. */
 export type RequestAuth = {
   sessionKey: string | number | null
@@ -6,6 +11,7 @@ export type RequestAuth = {
   credentials?: RequestCredentials
 }
 export type AuthFailure = {
+  /** Consume this clone before recover settles. The bridge then cancels any unread body. */
   response: Response
   sessionKey: RequestAuth['sessionKey']
   revision: RequestAuth['revision']
@@ -246,7 +252,7 @@ export function createAuthBridge(source: AuthSource, options: AuthBridgeOptions 
                   },
                 })
               } finally {
-                void copy.body?.cancel().catch(() => {})
+                discardResponse(copy)
               }
             }),
           }
@@ -265,12 +271,12 @@ export function createAuthBridge(source: AuthSource, options: AuthBridgeOptions 
       const credentials = await read(signal)
       if (!sameSession(owner, credentials)) throw new AuthSessionChangedError()
       const replayEpoch = credentials[contextEpoch]
-      void response.body?.cancel().catch(() => {})
+      discardResponse(response)
       response = await dispatch(credentials)
       await assertOwner(owner, replayEpoch, signal)
       return guardResponse(response, owner, replayEpoch, signal) // One replay only. User policy handles a second failure.
     } catch (error) {
-      void response.body?.cancel().catch(() => {})
+      discardResponse(response)
       throw error
     }
   }

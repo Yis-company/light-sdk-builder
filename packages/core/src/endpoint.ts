@@ -1,3 +1,4 @@
+import { discardResponse } from './response.js'
 import type { StandardSchemaV1 } from '@standard-schema/spec'
 import { createOperation, validateSchema, type CallOptions } from './operation.js'
 
@@ -177,7 +178,27 @@ type EndpointConfig<P extends string, S, R> = {
   input?: S
   responses: R
 }
-type Decoder = 'text' | 'arrayBuffer' | 'blob' | 'stream' | ((response: Response) => unknown)
+const formats = ['text', 'arrayBuffer', 'blob', 'stream'] as const
+type Decoder = (typeof formats)[number] | ((response: Response) => unknown)
+
+async function decodeResponse(
+  response: Response,
+  decoder: Decoder | undefined,
+  signal?: AbortSignal,
+) {
+  if (typeof decoder === 'function') return decoder(response)
+  if (decoder === 'stream') return response.body
+  if (decoder) return response[decoder]()
+  try {
+    return await response.json()
+  } catch (cause) {
+    signal?.throwIfAborted()
+    if (cause instanceof SyntaxError)
+      throw new ResponseDecodeError('Expected a JSON response', { cause })
+    throw cause
+  }
+}
+
 type Wire<S extends InputSchema | undefined, R> = {
   accept?: string
   serialize?: (body: Output<S>['body'], headers: Headers) => BodyInit
@@ -216,7 +237,7 @@ export function endpoint<
   const R extends Responses = Responses,
 >(config: EndpointConfig<P, S, R> & CheckPath<P, S> & { wire?: Wire<S, R> }) {
   const { accept, serialize, decode } = config.wire ?? {}
-  const wire = !!config.wire
+  const callOnly = !!config.wire
   const decoders: Partial<Record<number, Decoder>> = { ...decode }
   const { name, method, path: template, input: inputSchema } = config
   const responses = Object.freeze({ ...config.responses })
@@ -233,12 +254,9 @@ export function endpoint<
     throw new RequestError('responses must declare HTTP status codes')
   }
   for (const [status, decoder] of Object.entries(decoders)) {
-    if (
-      !Object.hasOwn(responses, status) ||
-      (typeof decoder !== 'function' &&
-        (!decoder || !['text', 'arrayBuffer', 'blob', 'stream'].includes(decoder)))
-    )
-      throw new RequestError('Invalid decoder or undeclared status')
+    if (!Object.hasOwn(responses, status)) throw new RequestError('Undeclared decoder status')
+    if (decoder !== undefined && typeof decoder !== 'function' && !formats.includes(decoder))
+      throw new RequestError('Invalid decoder')
   }
   return {
     bind(client: Client) {
@@ -283,7 +301,7 @@ export function endpoint<
           url,
           body,
           headers,
-          key: wire
+          key: callOnly
             ? undefined
             : key(client.namespace, name, ...client.keyContext, 'prepared', {
                 method: method,
@@ -315,36 +333,23 @@ export function endpoint<
             }
             throw new UnexpectedStatusError(response.status, body)
           }
-          const decoder = decoders[response.status]
           let data
           try {
-            let payload: unknown
-            if (response.status !== 204 && response.status !== 205 && method !== 'HEAD') {
-              if (typeof decoder === 'function') payload = await decoder(response)
-              else if (decoder === 'stream') payload = response.body
-              else if (decoder) payload = await response[decoder]()
-              else {
-                try {
-                  payload = await response.json()
-                } catch (cause) {
-                  if (cause instanceof SyntaxError)
-                    throw new ResponseDecodeError('Expected a JSON response', { cause })
-                  throw cause
-                }
-              }
-            }
+            const empty = response.status === 204 || response.status === 205 || method === 'HEAD'
+            const payload = empty
+              ? undefined
+              : await decodeResponse(response, decoders[response.status], options.signal)
             data = await validateSchema(schema, payload, 'response')
             options.signal?.throwIfAborted()
           } catch (cause) {
-            void response.body?.cancel().catch(() => {})
-            options.signal?.throwIfAborted()
+            discardResponse(response)
             throw cause
           }
           // The selected schema and status are the same pair represented by EndpointResult<R>.
           return { status: response.status, ok: response.ok, data } as EndpointResult<R>
         },
       })
-      if (wire) return { call: operation.call }
+      if (callOnly) return { call: operation.call }
       return {
         key: (input: Input<S>) =>
           key(client.namespace, name, ...client.keyContext, 'input', {

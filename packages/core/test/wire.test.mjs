@@ -133,3 +133,24 @@ test('failed decoding and validation never retry and release unclaimed streams',
     if (decoder) assert.ok(cancelled)
   }
 })
+
+test('an undefined decoder uses the JSON default', async () => {
+  const file = bind({ decode: { 200: undefined } }, async () => Response.json(42))
+  assert.equal((await file.call({})).data, 42)
+})
+
+test('JSON validation errors survive an abort during validation', async () => {
+  const controller = new AbortController()
+  const file = endpoint({
+    name: 'read',
+    method: 'GET',
+    path: '/read',
+    responses: {
+      200: z.string().refine(() => {
+        controller.abort()
+        return false
+      }),
+    },
+  }).bind(createClient({ baseUrl, fetch: async () => Response.json('bad') }))
+  await assert.rejects(file.call(undefined, { signal: controller.signal }), ValidationError)
+})

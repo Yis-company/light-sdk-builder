@@ -46,6 +46,10 @@ try {
       await page.goto(pathToFileURL(join(fixture, 'browser.html')).href)
       const result = await page.evaluate(() => window.sdkSmoke)
       const expected = { status: 200, ok: true, data: { name: 'Ada' } }
+      assert.deepEqual(result.attempts, [
+        ['https://api.invalid/users/1', 'one'],
+        ['https://api.invalid/users/1', 'one'],
+      ])
       assert.equal(result.xml, '<hello/>')
       assert.deepEqual(result.value, expected)
       assert.deepEqual(result.nativeDefault, expected)

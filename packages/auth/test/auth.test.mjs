@@ -481,3 +481,20 @@ test('each auth dispatch has its own retry budget and fixed credentials', async 
   assert.deepEqual(headers, [...Array(3).fill('Bearer old'), ...Array(3).fill('Bearer new')])
   bridge.dispose()
 })
+
+test('Fetch generates the multipart boundary even when auth supplies a JSON content type', async () => {
+  const f = fixture()
+  f.set({ ...f.get(), headers: { 'Content-Type': 'application/json' } })
+  const bridge = createAuthBridge(f.source, {
+    fetch: async (url, init) => {
+      const request = new Request(url, init)
+      assert.match(request.headers.get('content-type'), /^multipart\/form-data; boundary=/)
+      assert.equal((await request.formData()).get('file'), 'contents')
+      return new Response(null)
+    },
+  })
+  const body = new FormData()
+  body.append('file', 'contents')
+  await bridge.fetch('https://fixture.invalid', { method: 'POST', body })
+  bridge.dispose()
+})
