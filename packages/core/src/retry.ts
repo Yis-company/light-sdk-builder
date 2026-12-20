@@ -4,7 +4,7 @@ export type RetryOptions = {
   retryOnNetworkError?: (error: unknown) => boolean
 }
 
-const limit = 30_000
+const maxDelayMs = 30_000
 
 function retryAfter(response: Response) {
   const value = response.headers.get('Retry-After')
@@ -51,18 +51,14 @@ export function withRetry(
     )
       return send(input, init)
 
-    // Node 24 resets referrer settings even when new Request receives no overrides.
-    const target = request
-      ? init === undefined
-        ? request.clone()
-        : new Request(request, init)
-      : String(input)
-    const options = request ? undefined : { ...init, method, headers: new Headers(init?.headers) }
+    // Resolve relative URLs and inherited Fetch options once. On Node 24 only
+    // clone() preserves a Request's referrer settings when there are no overrides.
+    const target = request && init === undefined ? request.clone() : new Request(input, init)
     for (let attempt = 1; ; attempt++) {
       signal?.throwIfAborted()
       let response: Response | undefined
       try {
-        response = await send(target, options)
+        response = await send(target)
       } catch (error) {
         signal?.throwIfAborted()
         if (
@@ -89,10 +85,10 @@ export function withRetry(
         )
           return response
         minimum = retryAfter(response)
-        if (minimum > limit) return response
+        if (minimum > maxDelayMs) return response
         discardResponse(response)
       }
-      const backoff = Math.min(limit, 250 * 2 ** (attempt - 1))
+      const backoff = Math.min(maxDelayMs, 250 * 2 ** (attempt - 1))
       await wait(Math.max(minimum, backoff * (0.5 + Math.random() / 2)), signal)
     }
   }

@@ -58,30 +58,58 @@ window.sdkSmoke = (async () => {
     attempts.push([request.url, request.headers.get('X-Tenant')])
     return new Response(null, { status: attempts.length === 1 ? 503 : 200 })
   })(foreign)
-  frame.remove()
+  const base = document.createElement('base')
+  base.href = 'https://api.invalid/team-a/'
+  document.head.append(base)
+  const destinations = []
+  await withRetry(async (input, init) => {
+    destinations.push(new Request(input, init).url)
+    base.href = 'https://api.invalid/team-b/'
+    return new Response(null, { status: destinations.length === 1 ? 503 : 200 })
+  })('report')
+  base.remove()
   const upload = endpoint({
     name: 'multipart',
     method: 'POST',
     path: '/form',
     input: schema,
     responses: { 200: schema },
-    wire: { serialize: (body) => body, decode: { 200: 'text' } },
+    wire: {
+      serialize: (body, headers) => {
+        if ('getReader' in body) headers.set('Content-Type', 'application/octet-stream')
+        return body
+      },
+      decode: { 200: 'text' },
+    },
   }).bind(
     createClient({
       baseUrl: 'https://fixture.invalid',
       headers: { 'Content-Type': 'application/json' },
       fetch: async (url, init) => {
-        const form = await new Request(url, init).formData()
+        const request = new Request(url, init)
+        if (request.headers.get('content-type')?.startsWith('application/octet-stream'))
+          return new Response(await request.text())
+        const form = await request.formData()
         return new Response(form.get('message'))
       },
     }),
   )
-  const body = new FormData()
+  const body = new frame.contentWindow.FormData()
   body.append('message', '<hello/>')
   const xml = (await upload.call({ body })).data
+  const stream = new frame.contentWindow.ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('streamed'))
+      controller.close()
+    },
+  })
+  const streamed = (await upload.call({ body: stream })).data
+  frame.remove()
   const localeKey = (await read.prepare({ params: { id: 'a/b' }, query: { ch: 1, h: 2 } })).key
   return {
     attempts,
+    destinations,
+    streamed,
     xml,
     value,
     requests,

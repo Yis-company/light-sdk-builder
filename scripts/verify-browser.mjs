@@ -50,6 +50,8 @@ try {
         ['https://api.invalid/users/1', 'one'],
         ['https://api.invalid/users/1', 'one'],
       ])
+      assert.deepEqual(result.destinations, Array(2).fill('https://api.invalid/team-a/report'))
+      assert.equal(result.streamed, 'streamed')
       assert.equal(result.xml, '<hello/>')
       assert.deepEqual(result.value, expected)
       assert.deepEqual(result.nativeDefault, expected)

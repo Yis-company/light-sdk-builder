@@ -30,7 +30,7 @@ For low-level callback-based APIs, `createProcedure(createHttpTransport(fetch))`
 
 Initialize with `createSdk({ routes, transport })`. Optional plugins register at initialization; routes stay framework-neutral.
 
-Exports include `createSdkBuilder`, `createSdk`, `defineSdkPlugin`, `createProcedure`, `createHttpTransport`, `endpoint`, `createClient`, `createOperation`, `validateSchema`, `serializeQuery`, `captureInput`, `unwrap`, error classes, and their public types. `captureInput` copies plain JSON inputs and rejects values whose JSON representation would lose information; adapters can use it to preserve request snapshots.
+Exports include `withRetry`, `RetryOptions`, `createSdkBuilder`, `createSdk`, `defineSdkPlugin`, `createProcedure`, `createHttpTransport`, `endpoint`, `createClient`, `createOperation`, `validateSchema`, `serializeQuery`, `captureInput`, `unwrap`, error classes, and their public types. `captureInput` copies plain JSON inputs and rejects values whose JSON representation would lose information; adapters can use it to preserve request snapshots.
 
 - [Getting started and API behavior](https://github.com/Yis-company/light-sdk-builder/blob/main/docs/getting-started.md)
 - [Optional TanStack Query package](https://github.com/Yis-company/light-sdk-builder/blob/main/docs/tanstack-query.md)

@@ -178,8 +178,8 @@ type EndpointConfig<P extends string, S, R> = {
   input?: S
   responses: R
 }
-const formats = ['text', 'arrayBuffer', 'blob', 'stream'] as const
-type Decoder = (typeof formats)[number] | ((response: Response) => unknown)
+const decoderNames = ['text', 'arrayBuffer', 'blob', 'stream'] as const
+type Decoder = (typeof decoderNames)[number] | ((response: Response) => unknown)
 
 async function decodeResponse(
   response: Response,
@@ -255,7 +255,7 @@ export function endpoint<
   }
   for (const [status, decoder] of Object.entries(decoders)) {
     if (!Object.hasOwn(responses, status)) throw new RequestError('Undeclared decoder status')
-    if (decoder !== undefined && typeof decoder !== 'function' && !formats.includes(decoder))
+    if (decoder !== undefined && typeof decoder !== 'function' && !decoderNames.includes(decoder))
       throw new RequestError('Invalid decoder')
   }
   return {
@@ -291,7 +291,9 @@ export function endpoint<
           if (serialize) {
             // Validation above produced the schema's output, including any body transform.
             body = serialize(request.body as Output<S>['body'], headers)
-            if (body instanceof FormData) headers.delete('Content-Type')
+            // Body constructors differ across windows.
+            if (Object.prototype.toString.call(body) === '[object FormData]')
+              headers.delete('Content-Type')
           } else {
             body = JSON.stringify(captureInput(request.body))
             if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
@@ -318,7 +320,8 @@ export function endpoint<
             headers: new Headers(request.headers),
           }
           if (request.body !== undefined) init.body = request.body
-          if (request.body instanceof ReadableStream) init.duplex = 'half'
+          if (Object.prototype.toString.call(request.body) === '[object ReadableStream]')
+            init.duplex = 'half'
           if (options.signal !== undefined) init.signal = options.signal
           const fetch = client.fetch
           const response = await fetch(request.url, init)

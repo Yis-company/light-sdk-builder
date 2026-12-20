@@ -190,13 +190,17 @@ export function createAuthBridge(source: AuthSource, options: AuthBridgeOptions 
     })
     return response
   }
+  // The caller may supply a body created in a different window.
+  function isFormData(body: RequestInit['body']): body is FormData {
+    return Object.prototype.toString.call(body) === '[object FormData]'
+  }
   const fetch: typeof globalThis.fetch = async (input, init) => {
     const request = input instanceof Request ? input : undefined
     const signal = init?.signal ?? request?.signal
     signal?.throwIfAborted()
     const headers = new Headers(init?.headers ?? request?.headers)
     let body = init?.body
-    if (body instanceof FormData) {
+    if (isFormData(body)) {
       const captured = new FormData()
       for (const [name, value] of body) captured.append(name, value)
       body = captured
@@ -206,7 +210,8 @@ export function createAuthBridge(source: AuthSource, options: AuthBridgeOptions 
       body = new Uint8Array(new Uint8Array(body.buffer, body.byteOffset, body.byteLength))
     // A consumed Request body or stream cannot be replayed safely. SDK JSON/FormData bodies are reusable.
     const replayable =
-      !(body instanceof ReadableStream) && !(request?.body && init?.body === undefined)
+      Object.prototype.toString.call(body) !== '[object ReadableStream]' &&
+      !(request?.body && init?.body === undefined)
     const base: RequestInit = { ...init, headers }
     if (body !== undefined) base.body = body
     const owner = await read(signal)

@@ -131,3 +131,22 @@ test('wrapping a Request preserves Fetch referrer settings on every attempt', as
   await result
   assert.equal(calls, 2)
 })
+
+test('inherited Fetch options and in-flight cancellation survive wrapping', async () => {
+  const controller = new AbortController()
+  const init = new Request(url, {
+    credentials: 'omit',
+    redirect: 'error',
+    signal: controller.signal,
+  })
+  let dispatched
+  const send = withRetry(async (input, options) => {
+    dispatched = new Request(input, options)
+    controller.abort()
+    return new Response(null)
+  })
+  await assert.rejects(send(url, init), { name: 'AbortError' })
+  assert.equal(dispatched.credentials, 'omit')
+  assert.equal(dispatched.redirect, 'error')
+  assert.ok(dispatched.signal.aborted)
+})
