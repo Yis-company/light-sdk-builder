@@ -150,3 +150,36 @@ test('inherited Fetch options and in-flight cancellation survive wrapping', asyn
   assert.equal(dispatched.redirect, 'error')
   assert.ok(dispatched.signal.aborted)
 })
+
+test('retry eligibility and dispatch use the same method snapshot', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let reads = 0
+  const init = Object.create({
+    get method() {
+      return ++reads === 1 ? 'GET' : 'POST'
+    },
+  })
+  const methods = []
+  const result = withRetry(async (input, options) => {
+    methods.push(new Request(input, options).method)
+    return new Response(null, { status: methods.length === 1 ? 503 : 200 })
+  })(url, init)
+  await flush()
+  t.mock.timers.tick(250)
+  await result
+  assert.deepEqual(methods, ['GET', 'GET'])
+  assert.equal(reads, 1)
+})
+
+test('injected Fetch receives a URL string and its custom options on every attempt', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const seen = []
+  const result = withRetry(async (input, init) => {
+    seen.push([input, init?.next?.revalidate])
+    return new Response(null, { status: seen.length === 1 ? 503 : 200 })
+  })(url + '/report', { next: { revalidate: 60 } })
+  await flush()
+  t.mock.timers.tick(250)
+  await result
+  assert.deepEqual(seen, Array(2).fill([url + '/report', 60]))
+})

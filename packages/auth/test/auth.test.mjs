@@ -467,8 +467,8 @@ test('each auth dispatch has its own retry budget and fixed credentials', async 
   })
   const headers = []
   const bridge = createAuthBridge(f.source, {
-    fetch: withRetry(async (request) => {
-      headers.push(request.headers.get('authorization'))
+    fetch: withRetry(async (input, init) => {
+      headers.push(new Request(input, init).headers.get('authorization'))
       return new Response('result', { status: headers.length === 3 ? 401 : 503 })
     }),
   })

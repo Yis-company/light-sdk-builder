@@ -29,6 +29,36 @@ function wait(ms: number, signal?: AbortSignal | null) {
   })
 }
 
+// Fetch reads inherited dictionary members too. Keep custom options from the
+// injected client and evaluate each getter only once, before deciding to retry.
+function snapshotInit(init: RequestInit): RequestInit {
+  const options = { ...init }
+  for (const key of [
+    'body',
+    'cache',
+    'credentials',
+    'headers',
+    'integrity',
+    'keepalive',
+    'method',
+    'mode',
+    'priority',
+    'redirect',
+    'referrer',
+    'referrerPolicy',
+    'signal',
+    'window',
+  ] as const) {
+    if (!Object.hasOwn(options, key) && key in init) Reflect.set(options, key, init[key])
+  }
+  return options
+}
+
+function resolveUrl(input: RequestInfo | URL) {
+  const base = globalThis.document?.baseURI ?? globalThis.location?.href
+  return base ? new URL(String(input), base).href : String(input)
+}
+
 /** Only replay bodyless reads. The caller owns the final response. */
 export function withRetry(
   send: typeof fetch,
@@ -39,26 +69,22 @@ export function withRetry(
   return async (input, init) => {
     // Requests from another window have a different Request prototype.
     const request = typeof input === 'object' && 'method' in input ? input : undefined
-    const signal = init?.signal === undefined ? request?.signal : init.signal
+    const options = init && snapshotInit(init)
+    const signal = options?.signal === undefined ? request?.signal : options.signal
     signal?.throwIfAborted()
-    const method = (init?.method ?? request?.method ?? 'GET').toUpperCase()
-    if (
-      maxAttempts === 1 ||
-      (method !== 'GET' && method !== 'HEAD') ||
-      init?.body != null ||
-      request?.body ||
-      request?.bodyUsed
-    )
-      return send(input, init)
+    if (maxAttempts === 1 || request?.body || request?.bodyUsed) return send(input, options)
+    const method = (options?.method ?? request?.method ?? 'GET').toUpperCase()
+    if ((method !== 'GET' && method !== 'HEAD') || options?.body != null)
+      return send(input, options)
 
-    // Resolve relative URLs and inherited Fetch options once. On Node 24 only
-    // clone() preserves a Request's referrer settings when there are no overrides.
-    const target = request && init === undefined ? request.clone() : new Request(input, init)
+    // Preserve the caller's Request implementation or send a stable URL string.
+    const target = request ? request.clone() : resolveUrl(input)
+    if (options?.headers !== undefined) options.headers = new Headers(options.headers)
     for (let attempt = 1; ; attempt++) {
       signal?.throwIfAborted()
       let response: Response | undefined
       try {
-        response = await send(target)
+        response = await send(target, options && { ...options })
       } catch (error) {
         signal?.throwIfAborted()
         if (
