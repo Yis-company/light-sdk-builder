@@ -37,3 +37,44 @@ Exports include `createSdkBuilder`, `createSdk`, `defineSdkPlugin`, `createProce
 - [Repository and development](https://github.com/Yis-company/light-sdk-builder)
 
 Apache-2.0. See LICENSE and NOTICE.
+
+## XML, files and streams
+
+JSON remains the default. Add `wire` to choose formats. The bound endpoint exposes only `.call()` because a stream cannot be safely cached or replayed.
+
+```ts
+const upload = endpoint({
+  name: 'files.upload',
+  method: 'POST',
+  path: '/files',
+  input: z.object({ body: z.string() }),
+  responses: { 200: z.instanceof(ReadableStream), 400: z.string() },
+  wire: {
+    accept: 'application/zip',
+    serialize(body, headers) {
+      headers.set('Content-Type', 'application/xml')
+      return body
+    },
+    decode: { 200: 'stream', 400: 'text' },
+  },
+}).bind(client)
+
+const result = await upload.call({ body: '<invoice/>' })
+if (result.ok) await result.data.pipeTo(destination)
+```
+
+The serializer receives the validated, transformed body when present. Return any Fetch `BodyInit`, including bytes, a Blob, FormData or a fresh ReadableStream. Set the media type in the serializer as needed. For FormData the SDK removes Content-Type so Fetch generates the boundary. Stream uploads require Fetch support for half duplex.
+
+Choose `text`, `arrayBuffer`, `blob`, `stream` or a function such as `response => response.formData()` per declared status. The result goes through that status's schema. Omitted decoders use JSON. HEAD, 204 and 205 validate undefined. Undeclared statuses still throw UnexpectedStatusError with JSON or text. Only streaming avoids buffering large files. Consume or cancel returned streams, and release any reader your custom decoder locks.
+
+## Optional retries
+
+```ts
+import { withRetry } from 'light-sdk-builder'
+
+const client = createClient({ baseUrl, fetch: withRetry(fetch, { maxAttempts: 3 }) })
+```
+
+Only bodyless GET and HEAD retry on 429, 502, 503 or 504. Three attempts total is the default. Set `retryOnNetworkError` to a predicate to opt into specific Fetch rejections. Aborts, decoding and schema failures do not retry. Each delay uses 50–100% of an exponential window starting at 250 ms and capped at 30 seconds. Retry-After seconds or dates set a minimum. A longer wait returns the response immediately. Pass a signal to cancel requests and waits.
+
+With authentication, supply `withRetry(fetch)` to `createAuthBridge` and use the bridge's Fetch in the client. Abort on session changes, including while waiting or reading a stream. One auth replay can double the default budget to six attempts.

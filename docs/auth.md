@@ -9,3 +9,14 @@ The optional recovery callback receives the failed request/session context. The 
 For React, `useAuthBridge` connects your existing AuthProvider callbacks and subscribes to source changes. The same auth contract works in plain JavaScript and server code. A logical session change guards old responses and lets the TanStack adapter cancel/remove old cached queries. Rotation within one session does not rebuild routes or reset cache. Public requests use an unauthenticated transport.
 
 See the [auth package](../packages/auth/README.md), [React package](../packages/react/README.md) and [TanStack guide](tanstack-query.md). The Platform worktree spike replaces its procedure/transport/provider plumbing with installed package archives while retaining Platform's AuthProvider and policy callbacks.
+
+## Retrying reads
+
+```ts
+import { withRetry } from 'light-sdk-builder'
+
+const bridge = createAuthBridge(source, { fetch: withRetry(fetch) })
+const client = createClient({ baseUrl, fetch: bridge.fetch })
+```
+
+Keep retries inside the bridge so each attempt uses the same captured credentials. One recovery replay allows up to six Fetch attempts with the default policy. Abort outstanding calls on session changes. The bridge checks ownership when a response arrives, but cannot interrupt a retry delay or guard reads from a raw response stream. Pass a session AbortSignal to each call and cancel any stream you stop reading.

@@ -51,3 +51,5 @@ export type {
   BoundRoutes,
 } from './sdk-builder.js'
 export type { ProcedureTemplate, ProcedureFactory } from './procedure.js'
+
+export { withRetry, type RetryOptions } from './retry.js'

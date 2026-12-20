@@ -1,4 +1,4 @@
-import { createClient, endpoint } from 'light-sdk-builder'
+import { createClient, endpoint, withRetry } from 'light-sdk-builder'
 const schema = {
   '~standard': { version: 1, vendor: 'browser-fixture', validate: (value) => ({ value }) },
 }
@@ -43,8 +43,39 @@ window.sdkSmoke = (async () => {
     .bind(createClient({ baseUrl: 'https://fixture.invalid/api' }))
     .call()
   const nativeInjected = await nativeEndpoint
-    .bind(createClient({ baseUrl: 'https://fixture.invalid/api', fetch: globalThis.fetch }))
+    .bind(
+      createClient({ baseUrl: 'https://fixture.invalid/api', fetch: withRetry(globalThis.fetch) }),
+    )
     .call()
+  const upload = endpoint({
+    name: 'multipart',
+    method: 'POST',
+    path: '/form',
+    input: schema,
+    responses: { 200: schema },
+    wire: { serialize: (body) => body, decode: { 200: 'text' } },
+  }).bind(
+    createClient({
+      baseUrl: 'https://fixture.invalid',
+      headers: { 'Content-Type': 'application/json' },
+      fetch: async (url, init) => {
+        const form = await new Request(url, init).formData()
+        return new Response(form.get('message'))
+      },
+    }),
+  )
+  const body = new FormData()
+  body.append('message', '<hello/>')
+  const xml = (await upload.call({ body })).data
   const localeKey = (await read.prepare({ params: { id: 'a/b' }, query: { ch: 1, h: 2 } })).key
-  return { value, requests, cancelled, key: prepared.key, nativeDefault, nativeInjected, localeKey }
+  return {
+    xml,
+    value,
+    requests,
+    cancelled,
+    key: prepared.key,
+    nativeDefault,
+    nativeInjected,
+    localeKey,
+  }
 })()

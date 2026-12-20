@@ -185,7 +185,14 @@ assert.equal(realpathSync(fileURLToPath(adapterCore)), realpathSync(fileURLToPat
       run(process.execPath, ['--experimental-import-meta-resolve', 'resolve-core.mjs'], cwd)
       await writeFile(join(cwd, 'consumer.ts'), types)
       await writeFile(join(cwd, 'quickstart.ts'), quickstart)
-      for (const name of ['auth.ts', 'procedures.ts', 'sdk.ts', 'http-client.ts', 'reusable.ts'])
+      for (const name of [
+        'wire.ts',
+        'auth.ts',
+        'procedures.ts',
+        'sdk.ts',
+        'http-client.ts',
+        'reusable.ts',
+      ])
         await writeFile(join(cwd, name), await readFile(join(root, 'test/types', name)))
       await writeFile(
         join(cwd, 'tsconfig.json'),

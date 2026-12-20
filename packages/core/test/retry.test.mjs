@@ -1,0 +1,95 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { withRetry } from '../dist/index.js'
+
+const url = 'https://example.org'
+const flush = () => new Promise((resolve) => setImmediate(resolve))
+test('cancel discarded bodies, respect server seconds and dates, leave final body readable', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 })
+  let calls = 0,
+    cancelled = 0
+  const send = withRetry(async () => {
+    calls++
+    if (calls === 3) return new Response('final', { status: 504 })
+    return new Response(
+      new ReadableStream({
+        cancel() {
+          cancelled++
+        },
+      }),
+      {
+        status: calls === 1 ? 429 : 502,
+        headers: { 'Retry-After': calls === 1 ? '1' : new Date(3000).toUTCString() },
+      },
+    )
+  })
+  const result = send(new Request(url, { method: 'HEAD' }))
+  for (const [i, ms] of [1000, 2000].entries()) {
+    await flush()
+    t.mock.timers.tick(ms - 1)
+    await flush()
+    assert.equal(calls, i + 1)
+    assert.equal(cancelled, calls)
+    t.mock.timers.tick(1)
+  }
+  assert.equal(await (await result).text(), 'final')
+})
+test('network errors require opt-in and back off exponentially with jitter', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  t.mock.method(Math, 'random', () => 0)
+  let calls = 0
+  const failure = new TypeError()
+  const send = async () => {
+    calls++
+    throw failure
+  }
+  await assert.rejects(withRetry(send)(url), failure)
+  const pending = withRetry(send, { retryOnNetworkError: (e) => e === failure })(url)
+  const rejected = assert.rejects(pending, failure)
+  for (const [i, ms] of [125, 250].entries()) {
+    await flush()
+    t.mock.timers.tick(ms - 1)
+    await flush()
+    assert.equal(calls, i + 2)
+    t.mock.timers.tick(1)
+  }
+  await rejected
+  assert.equal(calls, 4)
+})
+test('no replay of writes, bodies, used responses, aborts or excessive Retry-After', async () => {
+  assert.throws(() => withRetry(fetch, { maxAttempts: 0 }), RangeError)
+  for (const init of [{ method: 'POST' }, { body: '' }, undefined, { method: 'PUT' }]) {
+    let calls = 0
+    await withRetry(async () => {
+      calls++
+      const r = new Response('busy', { status: 503 })
+      if (!init) await r.text()
+      return r
+    })(url, init)
+    assert.equal(calls, 1)
+  }
+  const busy = new Response('busy', { status: 503, headers: { 'Retry-After': '31' } })
+  assert.equal(await (await withRetry(async () => busy)(url)).text(), 'busy')
+  const abort = new DOMException('stop', 'AbortError')
+  await assert.rejects(
+    withRetry(
+      async () => {
+        throw abort
+      },
+      { retryOnNetworkError: () => assert.fail() },
+    )(url),
+    abort,
+  )
+})
+test('abort interrupts backoff', async () => {
+  const controller = new AbortController()
+  let calls = 0
+  const result = withRetry(async () => {
+    calls++
+    return new Response(null, { status: 503, headers: { 'Retry-After': '30' } })
+  })(url, { signal: controller.signal })
+  await flush()
+  controller.abort()
+  await assert.rejects(result, { name: 'AbortError' })
+  assert.equal(calls, 1)
+})

@@ -210,56 +210,69 @@ export function createAuthBridge(source: AuthSource, options: AuthBridgeOptions 
       if (disposed || context[contextEpoch] !== notification) throw new AuthSessionChangedError()
       const currentHeaders = new Headers(headers)
       for (const [name, value] of new Headers(context.headers)) currentHeaders.set(name, value)
+      if (body instanceof FormData) currentHeaders.delete('Content-Type')
       const next = { ...base, headers: currentHeaders }
       if (context.credentials !== undefined) next.credentials = context.credentials
       return send(input, next)
     }
-    const response = await dispatch(owner)
-    let current = await assertOwner(owner, epoch, signal)
-    if (!shouldRecover(response) || !source.recover || !replayable)
-      return guardResponse(response, owner, epoch, signal)
-    if (Object.is(current.revision, owner.revision)) {
-      if (
-        !pending ||
-        !Object.is(pending.sessionKey, owner.sessionKey) ||
-        !Object.is(pending.revision, owner.revision)
-      ) {
-        const recovery = {
-          sessionKey: owner.sessionKey,
-          revision: owner.revision,
-          promise: Promise.resolve().then(async () => {
-            const latest = await read()
-            if (!sameSession(owner, latest)) throw new AuthSessionChangedError()
-            if (!Object.is(latest.revision, owner.revision)) return true
-            return source.recover!({
-              response: response.clone(),
-              sessionKey: owner.sessionKey,
-              revision: owner.revision,
-              request: {
-                url: request?.url ?? String(input),
-                method: init?.method ?? request?.method ?? 'GET',
-              },
+    let response = await dispatch(owner)
+    try {
+      let current = await assertOwner(owner, epoch, signal)
+      if (!shouldRecover(response) || !source.recover || !replayable)
+        return guardResponse(response, owner, epoch, signal)
+      if (Object.is(current.revision, owner.revision)) {
+        if (
+          !pending ||
+          !Object.is(pending.sessionKey, owner.sessionKey) ||
+          !Object.is(pending.revision, owner.revision)
+        ) {
+          // Recovery can outlive its first caller if that caller aborts.
+          const copy = response.clone()
+          const recovery = {
+            sessionKey: owner.sessionKey,
+            revision: owner.revision,
+            promise: Promise.resolve().then(async () => {
+              try {
+                const latest = await read()
+                if (!sameSession(owner, latest)) throw new AuthSessionChangedError()
+                if (!Object.is(latest.revision, owner.revision)) return true
+                return await source.recover!({
+                  response: copy,
+                  sessionKey: owner.sessionKey,
+                  revision: owner.revision,
+                  request: {
+                    url: request?.url ?? String(input),
+                    method: init?.method ?? request?.method ?? 'GET',
+                  },
+                })
+              } finally {
+                void copy.body?.cancel().catch(() => {})
+              }
+            }),
+          }
+          pending = recovery
+          void recovery.promise
+            .finally(() => {
+              if (pending === recovery) pending = undefined
             })
-          }),
+            .catch(() => {})
         }
-        pending = recovery
-        void recovery.promise
-          .finally(() => {
-            if (pending === recovery) pending = undefined
-          })
-          .catch(() => {})
+        const recovered = await wait(pending.promise, signal)
+        current = await assertOwner(owner, -1, signal)
+        if (!recovered) return guardResponse(response, owner, epoch, signal)
       }
-      const recovered = await wait(pending.promise, signal)
-      current = await assertOwner(owner, -1, signal)
-      if (!recovered) return guardResponse(response, owner, epoch, signal)
+      // Always reread after recovery/rotation: stale headers must not escape through a captured snapshot.
+      const credentials = await read(signal)
+      if (!sameSession(owner, credentials)) throw new AuthSessionChangedError()
+      const replayEpoch = credentials[contextEpoch]
+      void response.body?.cancel().catch(() => {})
+      response = await dispatch(credentials)
+      await assertOwner(owner, replayEpoch, signal)
+      return guardResponse(response, owner, replayEpoch, signal) // One replay only. User policy handles a second failure.
+    } catch (error) {
+      void response.body?.cancel().catch(() => {})
+      throw error
     }
-    // Always reread after recovery/rotation: stale headers must not escape through a captured snapshot.
-    const credentials = await read(signal)
-    if (!sameSession(owner, credentials)) throw new AuthSessionChangedError()
-    const replayEpoch = credentials[contextEpoch]
-    const replay = await dispatch(credentials)
-    await assertOwner(owner, replayEpoch, signal)
-    return guardResponse(replay, owner, replayEpoch, signal) // One replay only. User policy handles a second failure.
   }
   return {
     fetch,
