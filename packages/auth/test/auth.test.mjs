@@ -456,6 +456,32 @@ test('discard a stream when session ownership changes before headers arrive', as
   bridge.dispose()
 })
 
+test('aborting the old session during backoff stops authenticated retries', async (t) => {
+  const { withRetry } = await import('light-sdk-builder')
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const f = fixture()
+  const controller = new AbortController()
+  let calls = 0
+  const bridge = createAuthBridge(f.source, {
+    fetch: withRetry(async () => {
+      calls++
+      if (calls > 1) return new Response(null)
+      return new Response(null, { status: 503, headers: { 'Retry-After': '1' } })
+    }),
+  })
+  t.after(() => bridge.dispose())
+  const result = bridge.fetch('https://fixture.invalid', { signal: controller.signal })
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(calls, 1)
+
+  f.set({ sessionKey: 'bob-1', revision: 1 })
+  controller.abort()
+  t.mock.timers.tick(1000)
+  await assert.rejects(result, { name: 'AbortError' })
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(calls, 1)
+})
+
 test('each auth dispatch has its own retry budget and fixed credentials', async (t) => {
   const { withRetry } = await import('light-sdk-builder')
   t.mock.timers.enable({ apis: ['setTimeout'] })
