@@ -1,6 +1,6 @@
 {
   "name": "light-sdk-builder-auth",
-  "version": "0.1.0-beta.6",
+  "version": "0.1.0-beta.7",
   "description": "Framework-neutral auth-source bridge.",
   "license": "Apache-2.0",
   "repository": {
@@ -30,7 +30,7 @@
     "test": "node --test test/*.test.mjs"
   },
   "devDependencies": {
-    "light-sdk-builder": "^0.1.0-beta.6"
+    "light-sdk-builder": "^0.1.0-beta.7"
   },
   "engines": {
     "node": ">=22"

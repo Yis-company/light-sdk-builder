@@ -1,5 +1,13 @@
 # light-sdk-builder-tanstack-query
 
+## 0.1.0-beta.7
+
+### Patch Changes
+
+- Updated dependencies [76e31d1]
+  - light-sdk-builder@0.1.0-beta.7
+  - light-sdk-builder-react@0.1.0-beta.7
+
 ## 0.1.0-beta.6
 
 ### Patch Changes

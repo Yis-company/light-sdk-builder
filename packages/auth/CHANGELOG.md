@@ -1,5 +1,11 @@
 # light-sdk-builder-auth
 
+## 0.1.0-beta.7
+
+### Patch Changes
+
+- 76e31d1: Add call-only endpoints for custom request and response formats and opt-in retries for bodyless reads. The auth bridge releases discarded responses and preserves Fetch multipart boundaries.
+
 ## 0.1.0-beta.6
 
 ### Patch Changes
