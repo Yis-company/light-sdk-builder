@@ -171,6 +171,29 @@ test('retry eligibility and dispatch use the same method snapshot', async (t) =>
   assert.equal(reads, 1)
 })
 
+test('HEAD retries preserve inherited credentials and redirect settings', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let reads = 0
+  const init = Object.create({
+    credentials: 'omit',
+    redirect: 'error',
+    get method() {
+      return ++reads === 1 ? 'HEAD' : 'POST'
+    },
+  })
+  const seen = []
+  const result = withRetry(async (input, options) => {
+    const request = new Request(input, options)
+    seen.push([request.method, request.credentials, request.redirect])
+    return new Response(null, { status: seen.length === 1 ? 503 : 200 })
+  })(url, init)
+  await flush()
+  t.mock.timers.tick(250)
+  assert.equal((await result).status, 200)
+  assert.equal(reads, 1)
+  assert.deepEqual(seen, Array(2).fill(['HEAD', 'omit', 'error']))
+})
+
 test('injected Fetch receives a URL string and its custom options on every attempt', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const seen = []
