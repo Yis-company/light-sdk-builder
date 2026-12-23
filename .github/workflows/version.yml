@@ -15,24 +15,24 @@ jobs:
       pull-requests: write
       actions: write
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 26
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.4
+          bun-version: 1.5.0
       - run: bun install --frozen-lockfile --ignore-scripts
-      - uses: changesets/action/select-mode@v2.1.2
+      - uses: changesets/action/select-mode@v2.2.0
         id: mode
-      - uses: changesets/action/version@v2.1.2
+      - uses: changesets/action/version@v2.2.0
         id: version
         if: steps.mode.outputs.mode == 'version'
         with:
           script: bun run version-packages
           pr-title: Version beta packages
           pr-draft: create
-      - uses: actions/github-script@v8
+      - uses: actions/github-script@v9
         if: steps.version.outputs.pr-number
         env:
           VERSION_PR: ${{ steps.version.outputs.pr-number }}
