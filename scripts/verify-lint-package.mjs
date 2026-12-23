@@ -16,10 +16,10 @@ export async function verifyLintPackage({ archive, fixture, run }) {
         type: 'module',
         devDependencies: {
           'eslint-plugin-light-sdk-builder': archive,
-          eslint: '10.15.0',
-          '@typescript-eslint/parser': '8.72.2',
+          eslint: '10.17.0',
+          '@typescript-eslint/parser': '8.77.0',
           typescript: '5.5.4',
-          oxlint: '1.93.0',
+          oxlint: '1.99.0',
         },
       }),
     )
