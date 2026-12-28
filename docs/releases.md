@@ -42,7 +42,7 @@ bun run test:browser
 
 **Publish beta packages** runs after a successful Check push on `main`, or by manual dispatch on `main`. It rejects fork/PR triggers and requires the public repository's current main SHA plus successful Node 22/24/26 jobs. Publication is serialized; stale main runs skip publishing.
 
-A merge without a changeset can still publish. When no changesets are pending, every run tries to publish each package version that npm lacks, including one left by an earlier failed run. Before saying what a merge will publish, compare the versions in `packages/*/package.json` with npm. Afterwards, report that commit's publish result or say it is unchecked.
+A merge without a changeset can still publish. When no changesets are pending, every run that passes the gates above plans to publish each package version that npm lacks, including one left by an earlier failed run. A failure can stop the remaining packages. Before saying what a merge will publish, compare the versions in `packages/*/package.json` with npm. Afterwards, report that commit's publish result or say it is unchecked.
 
 The job builds, packs, validates and tests before `changesets/action/publish@v2.2.0` runs `bun run release:publish`. That command uses `changeset publish --from-pack-dir artifacts/release`, so it publishes the exact tested tarballs, not a second pack. Npm provenance is enabled. The Changesets action pushes package tags and creates GitHub prereleases from changelogs. The finishing step verifies npm versions, the `beta` tag and provenance, then attaches each verified archive to its GitHub release.
 
